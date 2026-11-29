@@ -27,6 +27,7 @@ import {
   sendBulkRegistrationSuccessWhatsApps,
   getPublicRegistrationByToken,
   importSponsorRegistrationsByEventAdmin,
+  getSponsorRegistrationsByEventAdmin,
 } from '../controllers/eventRegistrationController.js'
 import { protect, authorizeRoles } from "../middlewares/authMiddleware.js";
 import { eventUpload } from "../middlewares/eventUploadMiddleware.js";
@@ -276,6 +277,17 @@ router.post(
   authorizeRoles("eventAdmin"),
   uploadUserImport.single("file"),
   importSponsorRegistrationsByEventAdmin
+);
+
+// ==============================================
+// 23. GET ALL REGISTRATIONS OF A SPECIFIC SPONSOR
+// Event Admin Only
+// ==============================================
+router.get(
+  "/event-admin/events/:eventId/sponsors/:sponsorId/registrations",
+  protect,
+  authorizeRoles("eventAdmin"),
+  getSponsorRegistrationsByEventAdmin
 );
 
 

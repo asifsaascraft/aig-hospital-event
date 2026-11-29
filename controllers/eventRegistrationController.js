@@ -3909,3 +3909,77 @@ export const importSponsorRegistrationsByEventAdmin = async (req, res) => {
     });
   }
 };
+
+
+
+// ==============================================
+// GET ALL REGISTRATIONS OF A SPECIFIC SPONSOR
+// Event Admin Only
+// ==============================================
+export const getSponsorRegistrationsByEventAdmin = async (req, res) => {
+  try {
+    const { eventId, sponsorId } = req.params;
+
+    // Validate IDs
+    if (
+      !mongoose.Types.ObjectId.isValid(eventId) ||
+      !mongoose.Types.ObjectId.isValid(sponsorId)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid eventId or sponsorId",
+      });
+    }
+
+    // Check Event
+    const event = await Event.findById(eventId);
+
+    if (!event) {
+      return res.status(404).json({
+        success: false,
+        message: "Event not found",
+      });
+    }
+
+    // Check Sponsor belongs to this Event
+    const sponsor = await Sponsor.findOne({
+      _id: sponsorId,
+      eventId,
+    });
+
+    if (!sponsor) {
+      return res.status(404).json({
+        success: false,
+        message: "Sponsor not found for this event",
+      });
+    }
+
+    // Fetch only the required registration fields
+    const registrations = await EventRegistration.find({
+      eventId,
+      sponsorId,
+    })
+      .select("prefix name email mobile sponsorId _id")
+      .populate({
+        path: "sponsorId",
+        select: "sponsorName contactPersonName email mobile",
+      })
+      .sort({ createdAt: -1 })
+      .lean();
+
+    return res.status(200).json({
+      success: true,
+      message: "Sponsor registrations fetched successfully",
+      totalRegistrations: registrations.length,
+      data: registrations,
+    });
+
+  } catch (error) {
+    console.error("Get sponsor registrations by event admin error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while fetching sponsor registrations",
+    });
+  }
+};
