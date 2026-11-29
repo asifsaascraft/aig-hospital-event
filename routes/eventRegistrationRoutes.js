@@ -28,6 +28,7 @@ import {
   getPublicRegistrationByToken,
   importSponsorRegistrationsByEventAdmin,
   getSponsorRegistrationsByEventAdmin,
+  transferSponsorRegistrationsByEventAdmin,
 } from '../controllers/eventRegistrationController.js'
 import { protect, authorizeRoles } from "../middlewares/authMiddleware.js";
 import { eventUpload } from "../middlewares/eventUploadMiddleware.js";
@@ -288,6 +289,18 @@ router.get(
   protect,
   authorizeRoles("eventAdmin"),
   getSponsorRegistrationsByEventAdmin
+);
+
+
+// ==============================================
+// 24. BULK TRANSFER SPONSOR REGISTRATIONS
+// Event Admin Only
+// ==============================================
+router.patch(
+  "/event-admin/events/:eventId/transfer-sponsor-registrations",
+  protect,
+  authorizeRoles("eventAdmin"),
+  transferSponsorRegistrationsByEventAdmin
 );
 
 

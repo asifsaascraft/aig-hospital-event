@@ -3910,8 +3910,6 @@ export const importSponsorRegistrationsByEventAdmin = async (req, res) => {
   }
 };
 
-
-
 // ==============================================
 // GET ALL REGISTRATIONS OF A SPECIFIC SPONSOR
 // Event Admin Only
@@ -3973,13 +3971,526 @@ export const getSponsorRegistrationsByEventAdmin = async (req, res) => {
       totalRegistrations: registrations.length,
       data: registrations,
     });
-
   } catch (error) {
     console.error("Get sponsor registrations by event admin error:", error);
 
     return res.status(500).json({
       success: false,
       message: "Server error while fetching sponsor registrations",
+    });
+  }
+};
+
+// ==============================================
+// BULK TRANSFER SPONSOR REGISTRATIONS
+// Event Admin Only
+// ==============================================
+export const transferSponsorRegistrationsByEventAdmin = async (req, res) => {
+  try {
+    const { eventId } = req.params;
+    const { sourceSponsorId, targetSponsorId, registrationIds } = req.body;
+
+    // =====================================
+    // 1. VALIDATE EVENT ID
+    // =====================================
+    if (!mongoose.Types.ObjectId.isValid(eventId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid eventId",
+      });
+    }
+
+    const event = await Event.findById(eventId);
+
+    if (!event) {
+      return res.status(404).json({
+        success: false,
+        message: "Event not found",
+      });
+    }
+
+    // =====================================
+    // 2. VALIDATE SPONSOR IDS
+    // =====================================
+    if (!sourceSponsorId) {
+      return res.status(400).json({
+        success: false,
+        message: "sourceSponsorId is required",
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(sourceSponsorId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid sourceSponsorId",
+      });
+    }
+
+    if (!targetSponsorId) {
+      return res.status(400).json({
+        success: false,
+        message: "targetSponsorId is required",
+      });
+    }
+
+    if (!mongoose.Types.ObjectId.isValid(targetSponsorId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid targetSponsorId",
+      });
+    }
+
+    if (sourceSponsorId.toString() === targetSponsorId.toString()) {
+      return res.status(400).json({
+        success: false,
+        message: "Source sponsor and target sponsor cannot be the same",
+      });
+    }
+
+    // =====================================
+    // 3. VALIDATE REGISTRATION IDS
+    // =====================================
+    if (!Array.isArray(registrationIds) || registrationIds.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: "registrationIds must be a non-empty array",
+      });
+    }
+
+    if (registrationIds.length > 500) {
+      return res.status(400).json({
+        success: false,
+        message: "Maximum 500 registrations can be transferred at once",
+      });
+    }
+
+    // =====================================
+    // 4. VERIFY SOURCE SPONSOR
+    // =====================================
+    const sourceSponsor = await Sponsor.findOne({
+      _id: sourceSponsorId,
+      eventId,
+    }).select("sponsorName");
+
+    if (!sourceSponsor) {
+      return res.status(404).json({
+        success: false,
+        message: "Source sponsor not found for this event",
+      });
+    }
+
+    // =====================================
+    // 5. VERIFY TARGET SPONSOR
+    // =====================================
+    const targetSponsor = await Sponsor.findOne({
+      _id: targetSponsorId,
+      eventId,
+    }).select("sponsorName");
+
+    if (!targetSponsor) {
+      return res.status(404).json({
+        success: false,
+        message: "Target sponsor not found for this event",
+      });
+    }
+
+    // =====================================
+    // 6. VERIFY TARGET SPONSOR QUOTA
+    // =====================================
+    const targetQuotaExists = await SponsorRegistrationQuota.findOne({
+      sponsorId: targetSponsorId,
+      eventId,
+    });
+
+    if (!targetQuotaExists) {
+      return res.status(400).json({
+        success: false,
+        message: "No registration quota assigned to the target sponsor",
+      });
+    }
+
+    // =====================================
+    // 7. INITIALIZE RESULTS
+    // =====================================
+    const results = [];
+    const processedIds = new Set();
+
+    let successful = 0;
+    let failed = 0;
+    let skipped = 0;
+
+    // =====================================
+    // 8. PROCESS EACH REGISTRATION
+    // =====================================
+    for (const registrationId of registrationIds) {
+      // Validate individual ID
+      if (!mongoose.Types.ObjectId.isValid(registrationId)) {
+        failed++;
+
+        results.push({
+          registrationId,
+          status: "failed",
+          reason: "INVALID_REGISTRATION_ID",
+          message:
+            "The supplied registration ID is not a valid MongoDB ObjectId.",
+        });
+
+        continue;
+      }
+
+      const normalizedId = registrationId.toString();
+
+      // Prevent duplicate IDs
+      if (processedIds.has(normalizedId)) {
+        failed++;
+
+        results.push({
+          registrationId: normalizedId,
+          status: "failed",
+          reason: "DUPLICATE_REGISTRATION_ID",
+          message:
+            "This registration ID was included more than once in the request.",
+        });
+
+        continue;
+      }
+
+      processedIds.add(normalizedId);
+
+      const session = await mongoose.startSession();
+
+      let itemResult = null;
+
+      try {
+        await session.withTransaction(async () => {
+          // =====================================
+          // FIND REGISTRATION
+          // =====================================
+          const registration =
+            await EventRegistration.findById(registrationId).session(session);
+
+          if (!registration) {
+            throw new Error("REGISTRATION_NOT_FOUND");
+          }
+
+          // =====================================
+          // CHECK EVENT
+          // =====================================
+          if (registration.eventId.toString() !== eventId.toString()) {
+            throw new Error("REGISTRATION_EVENT_MISMATCH");
+          }
+
+          // =====================================
+          // CHECK REGISTRATION TYPE
+          // =====================================
+          if (registration.registrationType !== "Sponsor Registration") {
+            throw new Error("NOT_SPONSOR_REGISTRATION");
+          }
+
+          // =====================================
+          // CHECK CURRENT SPONSOR
+          // =====================================
+          if (!registration.sponsorId) {
+            throw new Error("REGISTRATION_HAS_NO_SPONSOR");
+          }
+
+          if (
+            registration.sponsorId.toString() !== sourceSponsorId.toString()
+          ) {
+            throw new Error("SOURCE_SPONSOR_MISMATCH");
+          }
+
+          // =====================================
+          // SAME TARGET SPONSOR CHECK
+          // =====================================
+          if (
+            registration.sponsorId.toString() === targetSponsorId.toString()
+          ) {
+            itemResult = {
+              registrationId: normalizedId,
+              name: registration.name,
+              email: registration.email,
+              mobile: registration.mobile,
+              status: "skipped",
+              reason: "ALREADY_ASSIGNED_TO_TARGET_SPONSOR",
+              message:
+                "This registration already belongs to the target sponsor.",
+              oldSponsor: {
+                sponsorId: sourceSponsor._id,
+                sponsorName: sourceSponsor.sponsorName,
+              },
+              newSponsor: {
+                sponsorId: targetSponsor._id,
+                sponsorName: targetSponsor.sponsorName,
+              },
+            };
+
+            return;
+          }
+
+          // =====================================
+          // GET AND LOCK TARGET QUOTA
+          // =====================================
+          const quotaLock = await SponsorRegistrationQuota.updateOne(
+            {
+              sponsorId: targetSponsorId,
+              eventId,
+            },
+            {
+              $set: {
+                updatedAt: new Date(),
+              },
+            },
+            {
+              session,
+              timestamps: false,
+            },
+          );
+
+          if (quotaLock.matchedCount !== 1) {
+            throw new Error("TARGET_QUOTA_NOT_FOUND");
+          }
+
+          // Read quota inside the transaction
+          const targetQuota = await SponsorRegistrationQuota.findOne({
+            sponsorId: targetSponsorId,
+            eventId,
+          }).session(session);
+
+          if (!targetQuota) {
+            throw new Error("TARGET_QUOTA_NOT_FOUND");
+          }
+
+          // =====================================
+          // CHECK TARGET QUOTA PERIOD
+          // =====================================
+          const now = new Date();
+
+          if (targetQuota.startDateTime && now < targetQuota.startDateTime) {
+            throw new Error("TARGET_REGISTRATION_PERIOD_NOT_STARTED");
+          }
+
+          if (targetQuota.endDateTime && now > targetQuota.endDateTime) {
+            throw new Error("TARGET_REGISTRATION_PERIOD_ENDED");
+          }
+
+          // =====================================
+          // CHECK TARGET SPONSOR USED QUOTA
+          // Same filter as your existing quota logic
+          // =====================================
+          const usedRegistrations = await EventRegistration.countDocuments({
+            sponsorId: targetSponsorId,
+            eventId,
+            registrationType: "Sponsor Registration",
+            isSuspended: false,
+          }).session(session);
+
+          const remainingQuota = Math.max(
+            targetQuota.quota - usedRegistrations,
+            0,
+          );
+
+          // Suspended registrations are excluded from your existing
+          // quota-counting logic, so they do not consume target quota.
+          const consumesTargetQuota = registration.isSuspended === false;
+
+          if (consumesTargetQuota && remainingQuota <= 0) {
+            throw new Error("TARGET_SPONSOR_QUOTA_EXCEEDED");
+          }
+
+          // =====================================
+          // TRANSFER REGISTRATION
+          // =====================================
+          const updateResult = await EventRegistration.updateOne(
+            {
+              _id: registrationId,
+              eventId,
+              sponsorId: sourceSponsorId,
+              registrationType: "Sponsor Registration",
+            },
+            {
+              $set: {
+                sponsorId: targetSponsorId,
+              },
+            },
+            {
+              session,
+            },
+          );
+
+          if (updateResult.modifiedCount !== 1) {
+            throw new Error("REGISTRATION_TRANSFER_FAILED");
+          }
+
+          // =====================================
+          // SUCCESS RESULT
+          // =====================================
+          itemResult = {
+            registrationId: normalizedId,
+            name: registration.name,
+            email: registration.email,
+            mobile: registration.mobile,
+
+            status: "success",
+            action: "transferred",
+
+            oldSponsor: {
+              sponsorId: sourceSponsor._id,
+              sponsorName: sourceSponsor.sponsorName,
+            },
+
+            newSponsor: {
+              sponsorId: targetSponsor._id,
+              sponsorName: targetSponsor.sponsorName,
+            },
+
+            quota: {
+              targetSponsorTotalQuota: targetQuota.quota,
+              targetSponsorUsedBeforeTransfer: usedRegistrations,
+              targetSponsorRemainingBeforeTransfer: remainingQuota,
+              targetSponsorRemainingAfterTransfer: consumesTargetQuota
+                ? Math.max(remainingQuota - 1, 0)
+                : remainingQuota,
+              targetQuotaConsumed: consumesTargetQuota,
+              sourceSponsorQuotaReleased: consumesTargetQuota,
+            },
+
+            reason: "TRANSFER_SUCCESSFUL",
+            message: consumesTargetQuota
+              ? "Registration transferred successfully. Source sponsor usage decreased by one and target sponsor usage increased by one."
+              : "Registration transferred successfully. This registration is suspended and does not consume sponsor quota under the existing quota-counting logic.",
+          };
+        });
+
+        // Transaction completed successfully
+        if (itemResult) {
+          if (itemResult.status === "success") {
+            successful++;
+          } else if (itemResult.status === "skipped") {
+            skipped++;
+          }
+
+          results.push(itemResult);
+        }
+      } catch (error) {
+        failed++;
+
+        const reasonMessages = {
+          REGISTRATION_NOT_FOUND: "Registration not found.",
+          REGISTRATION_EVENT_MISMATCH:
+            "This registration does not belong to the specified event.",
+          NOT_SPONSOR_REGISTRATION:
+            "This record is not a sponsor registration.",
+          REGISTRATION_HAS_NO_SPONSOR:
+            "This registration is not currently assigned to any sponsor.",
+          SOURCE_SPONSOR_MISMATCH:
+            "This registration does not belong to the source sponsor selected by you.",
+          TARGET_QUOTA_NOT_FOUND:
+            "No registration quota is assigned to the target sponsor.",
+          TARGET_REGISTRATION_PERIOD_NOT_STARTED:
+            "The target sponsor registration period has not started yet.",
+          TARGET_REGISTRATION_PERIOD_ENDED:
+            "The target sponsor registration period has ended.",
+          TARGET_SPONSOR_QUOTA_EXCEEDED:
+            "The target sponsor's registration quota is full. Registration was not transferred.",
+          REGISTRATION_TRANSFER_FAILED:
+            "The registration sponsor assignment could not be updated.",
+        };
+
+        const reason = reasonMessages[error.message]
+          ? error.message
+          : "TRANSFER_PROCESSING_ERROR";
+
+        results.push({
+          registrationId: normalizedId,
+          status: "failed",
+          reason,
+          message:
+            reasonMessages[error.message] ||
+            error.message ||
+            "An unexpected error occurred while transferring this registration.",
+        });
+      } finally {
+        await session.endSession();
+      }
+    }
+
+    // =====================================
+    // 9. FINAL QUOTA SUMMARY
+    // =====================================
+    const getSponsorQuotaSummary = async (sponsorId) => {
+      const quota = await SponsorRegistrationQuota.findOne({
+        sponsorId,
+        eventId,
+      });
+
+      if (!quota) {
+        return null;
+      }
+
+      const used = await EventRegistration.countDocuments({
+        sponsorId,
+        eventId,
+        registrationType: "Sponsor Registration",
+        isSuspended: false,
+      });
+
+      return {
+        sponsorId,
+        totalQuota: quota.quota,
+        usedRegistrations: used,
+        remainingQuota: Math.max(quota.quota - used, 0),
+      };
+    };
+
+    const [sourceQuotaSummary, targetQuotaSummary] = await Promise.all([
+      getSponsorQuotaSummary(sourceSponsorId),
+      getSponsorQuotaSummary(targetSponsorId),
+    ]);
+
+    // =====================================
+    // 10. FINAL RESPONSE
+    // =====================================
+    return res.status(200).json({
+      success: successful > 0,
+
+      message:
+        successful > 0
+          ? "Sponsor registrations transfer completed"
+          : "No sponsor registrations were transferred",
+      summary: {
+        eventId,
+
+        sourceSponsor: {
+          sponsorId: sourceSponsor._id,
+          sponsorName: sourceSponsor.sponsorName,
+        },
+
+        targetSponsor: {
+          sponsorId: targetSponsor._id,
+          sponsorName: targetSponsor.sponsorName,
+        },
+
+        totalRequested: registrationIds.length,
+        successful,
+        failed,
+        skipped,
+      },
+
+      quotaSummary: {
+        sourceSponsor: sourceQuotaSummary,
+        targetSponsor: targetQuotaSummary,
+      },
+
+      results,
+    });
+  } catch (error) {
+    console.error("Bulk sponsor transfer error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Server error while transferring sponsor registrations",
+      error: error.message,
     });
   }
 };
