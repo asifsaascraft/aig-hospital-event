@@ -190,7 +190,7 @@ aig-hospital-event/
 ### 1. Clone the Repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
+git clone https://github.com/asifsaascraft/aig-hospital-event
 ```
 
 ### 2. Navigate to the Project
@@ -249,34 +249,6 @@ The default application port in `server.js` is `5000`, unless overridden by the 
 | `npm install` | Install project dependencies |
 | `npm run dev` | Start the development server using Nodemon |
 | `npm start` | Start the application using Node.js |
-
----
-
-## API Information
-
-The application exposes RESTful APIs through modular Express routers.
-
-The main API prefix is:
-
-```text
-/api
-```
-
-Example public endpoints from the event routes:
-
-| Method | Endpoint | Description | Access |
-|---|---|---|---|
-| GET | `/api/events` | Retrieve all events | Public |
-| GET | `/api/events/active` | Retrieve active events | Public |
-| GET | `/api/events/:id` | Retrieve an event by ID | Public |
-| GET | `/api/event-cards` | Retrieve event cards | Public |
-| POST | `/api/events/:eventId/visit` | Track an event visit | Authenticated User |
-| POST | `/api/admin/events` | Create an event | Admin |
-| PUT | `/api/admin/events/:id` | Update an event | Admin |
-| PATCH | `/api/admin/events/:id/status` | Update event status | Admin |
-| DELETE | `/api/admin/events/:id` | Delete an event | Admin |
-
-Authentication and authorization requirements vary by endpoint.
 
 ---
 
