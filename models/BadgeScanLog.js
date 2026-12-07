@@ -49,24 +49,6 @@ BadgeScanLogSchema.index({
   scanTypeId: 1,
 });
 
-// For getScanSummary
-BadgeScanLogSchema.index({
-  eventId: 1,
-  scanTypeId: 1,
-  scanCount: 1,
-});
-
-// For getScanHistoryByBadge
-BadgeScanLogSchema.index({
-  badgeId: 1,
-  createdAt: -1,
-});
-
-// For getDetailedScanSummary
-BadgeScanLogSchema.index({
-  eventId: 1,
-  createdAt: -1,
-});
 
 
 export default mongoose.models.BadgeScanLog ||

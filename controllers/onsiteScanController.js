@@ -150,18 +150,9 @@ export const scanBadge = async (req, res) => {
 // =====================================
 // SCAN SUMMARY BY EVENT
 // =====================================
-
 export const getScanSummary = async (req, res) => {
   try {
     const { eventId } = req.params;
-
-    if (!mongoose.Types.ObjectId.isValid(eventId)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid event ID",
-      });
-    }
-
     const data = await BadgeScanLog.aggregate([
       {
         $match: {
@@ -179,22 +170,8 @@ export const getScanSummary = async (req, res) => {
       {
         $lookup: {
           from: "scantypes",
-          let: { scanTypeId: "$_id" },
-          pipeline: [
-            {
-              $match: {
-                $expr: {
-                  $eq: ["$_id", "$$scanTypeId"],
-                },
-              },
-            },
-            {
-              $project: {
-                scanType: 1,
-                scanCode: 1,
-              },
-            },
-          ],
+          localField: "_id",
+          foreignField: "_id",
           as: "scanType",
         },
       },
@@ -233,11 +210,9 @@ export const getScanSummary = async (req, res) => {
   }
 };
 
-
 // =====================================
 // GET SCAN HISTORY BY BADGE ID
 // =====================================
-
 export const getScanHistoryByBadge = async (req, res) => {
   try {
     const { badgeId } = req.params;
@@ -248,8 +223,7 @@ export const getScanHistoryByBadge = async (req, res) => {
       .populate("badgeId", "regNum name badgeProfileName")
       .populate("scanTypeId", "scanType scanCode")
       .populate("scannedBy", "username")
-      .sort({ createdAt: -1 })
-      .lean();
+      .sort({ createdAt: -1 });
 
     return res.status(200).json({
       success: true,
@@ -267,30 +241,28 @@ export const getScanHistoryByBadge = async (req, res) => {
   }
 };
 
-
 // =====================================
 // DETAILED SCAN SUMMARY BY EVENT
 // =====================================
-
 export const getDetailedScanSummary = async (req, res) => {
   try {
     const { eventId } = req.params;
 
-    if (!mongoose.Types.ObjectId.isValid(eventId)) {
-      return res.status(400).json({
-        success: false,
-        message: "Invalid event ID",
-      });
-    }
-
     const data = await BadgeScanLog.find({
       eventId,
     })
-      .populate("badgeId")
-      .populate("scanTypeId")
-      .populate("scannedBy")
-      .sort({ createdAt: -1 })
-      .lean();
+      .populate({
+        path: "badgeId",
+      })
+      .populate({
+        path: "scanTypeId",
+      })
+      .populate({
+        path: "scannedBy",
+      })
+      .sort({
+        createdAt: -1,
+      });
 
     return res.status(200).json({
       success: true,
