@@ -235,6 +235,12 @@ EventRegistrationSchema.index(
   { name: "userId_1_createdAt_1" },
 );
 
+// Add compound index
+EventRegistrationSchema.index({
+  eventId: 1,
+  isPaid: 1,
+});
+
 // Avoid model overwrite during hot-reload
 export default mongoose.models.EventRegistration ||
   mongoose.model("EventRegistration", EventRegistrationSchema);

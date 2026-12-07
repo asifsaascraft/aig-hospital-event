@@ -184,6 +184,7 @@ const executeBulkWriteInBatches = async (
 //   }
 // };
 
+
 export const importRegistrations = async (req, res) => {
   try {
     const { eventId } = req.params;
@@ -195,47 +196,15 @@ export const importRegistrations = async (req, res) => {
       });
     }
 
-    // =====================================
-    // FETCH PAID REGISTRATIONS DIRECTLY
-    // =====================================
-
+    // 1. FETCH PAID REGISTRATIONS DIRECTLY
     const registrations = await EventRegistration.find({
       eventId,
       isPaid: true,
     })
-      .select(
-        [
-          "prefix",
-          "name",
-          "gender",
-          "email",
-          "mobile",
-          "designation",
-          "affiliation",
-          "department",
-          "city",
-          "state",
-          "country",
-          "address",
-          "pincode",
-          "mciNumber",
-          "mciState",
-          "regNum",
-          "publicToken",
-          "registrationType",
-          "cardProfileId",
-          "sponsorId",
-          "isPaid",
-          "isSuspended",
-        ].join(" "),
-      )
+      .select("_id name email regNum cardProfileId publicToken")
       .populate({
         path: "cardProfileId",
-        select: "CardProfileName",
-      })
-      .populate({
-        path: "sponsorId",
-        select: "sponsorName",
+        select: "_id CardProfileName",
       })
       .lean();
 
@@ -246,90 +215,117 @@ export const importRegistrations = async (req, res) => {
       });
     }
 
-    // =====================================
-    // FETCH EXISTING ONSITE BADGES
-    // =====================================
+    // 2. VALIDATE REQUIRED FIELDS AND PREVENT DUPLICATE REG NUMBERS
+    const validRegistrations = [];
+    const seenRegNums = new Set();
 
-    const uniqueCompositeKeys = registrations.map(
+    for (const registration of registrations) {
+      const name = String(registration.name || "").trim();
+      const email = String(registration.email || "").trim().toLowerCase();
+      const regNum = String(registration.regNum || "").trim();
+      const cardProfile = registration.cardProfileId;
+
+      // Only these four fields are mandatory
+      if (!name || !email || !regNum || !cardProfile?._id) {
+        continue;
+      }
+
+      // Avoid duplicate regNum values inside this import batch
+      if (seenRegNums.has(regNum)) {
+        continue;
+      }
+
+      seenRegNums.add(regNum);
+
+      validRegistrations.push({
+        ...registration,
+        name,
+        email,
+        regNum,
+      });
+    }
+
+    if (!validRegistrations.length) {
+      return res.status(400).json({
+        success: false,
+        message:
+          "No valid registrations found. Name, email, regNum and cardProfileId are required.",
+      });
+    }
+
+    // 3. PREPARE KEYS
+    const uniqueCompositeKeys = validRegistrations.map(
       (registration) =>
         `${eventId}-registration-${registration._id}`,
     );
 
-    const existingBadges = await OnsiteBadge.find({
-      uniqueCompositeKey: { $in: uniqueCompositeKeys },
-    })
-      .select("uniqueCompositeKey")
-      .lean();
-
-    const existingBadgeKeys = new Set(
-      existingBadges.map(
-        (badge) => badge.uniqueCompositeKey,
-      ),
+    const regNums = validRegistrations.map(
+      (registration) => registration.regNum,
     );
 
-    // =====================================
-    // PREPARE BULK OPERATIONS
-    // =====================================
+    // 4. FETCH EXISTING BADGES BY BOTH UNIQUE KEY AND REG NUM
+    const existingBadges = await OnsiteBadge.find({
+      $or: [
+        { uniqueCompositeKey: { $in: uniqueCompositeKeys } },
+        { regNum: { $in: regNums } },
+      ],
+    })
+      .select("_id uniqueCompositeKey regNum publicToken")
+      .lean();
 
+    const existingByKey = new Map();
+    const existingByRegNum = new Map();
+
+    for (const badge of existingBadges) {
+      if (badge.uniqueCompositeKey) {
+        existingByKey.set(badge.uniqueCompositeKey, badge);
+      }
+
+      if (badge.regNum) {
+        existingByRegNum.set(badge.regNum, badge);
+      }
+    }
+
+    // 5. PREPARE BULK OPERATIONS
     const operations = [];
 
     let importedCount = 0;
     let updatedCount = 0;
 
-    for (const registration of registrations) {
+    for (const registration of validRegistrations) {
       const uniqueCompositeKey =
         `${eventId}-registration-${registration._id}`;
 
-      const badgeProfileId =
-        registration.cardProfileId?._id || null;
+      // Prefer matching by registration key, then by regNum
+      const existingBadge =
+        existingByKey.get(uniqueCompositeKey) ||
+        existingByRegNum.get(registration.regNum);
 
-      const badgeProfileName =
-        registration.cardProfileId?.CardProfileName ||
-        "Delegate";
+      const badgeProfile = registration.cardProfileId;
 
       const transformedData = {
         eventId,
         sourceType: "registration",
         sourceId: registration._id,
 
-        prefix: registration.prefix || "",
-        name: registration.name || "",
-        gender: registration.gender || "",
-        email: registration.email || "",
-        mobile: registration.mobile || "",
+        name: registration.name,
+        email: registration.email,
+        regNum: registration.regNum,
 
-        designation: registration.designation || "",
-        affiliation: registration.affiliation || "",
-        department: registration.department || "",
-        city: registration.city || "",
-        state: registration.state || "",
-        country: registration.country || "",
-        address: registration.address || "",
-        pincode: registration.pincode || "",
+        badgeProfileId: badgeProfile._id,
+        badgeProfileName:
+          badgeProfile.CardProfileName || "Delegate",
 
-        mciNumber: registration.mciNumber || "",
-        mciState: registration.mciState || "",
-
-        regNum: registration.regNum || "",
-        publicToken: registration.publicToken || "",
-        registrationType: registration.registrationType || "",
-
-        badgeProfileId,
-        badgeProfileName,
-
-        sponsorId: registration.sponsorId?._id || null,
-        sponsorName:
-          registration.sponsorId?.sponsorName || "",
+        publicToken:
+          existingBadge?.publicToken ||
+          registration.publicToken ||
+          generateRegistrationPublicToken(),
 
         parentRegistrationId: registration._id,
-
-        isPaid: registration.isPaid || false,
-        isSuspended: registration.isSuspended || false,
-
         uniqueCompositeKey,
       };
 
-      if (existingBadgeKeys.has(uniqueCompositeKey)) {
+      if (existingBadge) {
         updatedCount++;
       } else {
         importedCount++;
@@ -337,23 +333,26 @@ export const importRegistrations = async (req, res) => {
 
       operations.push({
         updateOne: {
-          filter: { uniqueCompositeKey },
+          // Updating by _id avoids inserting a duplicate regNum
+          filter: existingBadge
+            ? { _id: existingBadge._id }
+            : { uniqueCompositeKey },
+
           update: {
             $set: transformedData,
           },
-          upsert: true,
+
+          upsert: !existingBadge,
         },
       });
     }
 
-    // =====================================
-    // BULK WRITE
-    // =====================================
-
-    if (operations.length > 0) {
+    // 6. BULK WRITE IN BATCHES
+    if (operations.length) {
       await executeBulkWriteInBatches(operations);
     }
 
+    // 7. RESPONSE - SAME STRUCTURE AS BEFORE
     return res.status(200).json({
       success: true,
       message: "Registrations imported successfully",
@@ -373,6 +372,7 @@ export const importRegistrations = async (req, res) => {
     });
   }
 };
+
 
 // ===========fetch Accompany ============
 // export const importAccompanies = async (req, res) => {
