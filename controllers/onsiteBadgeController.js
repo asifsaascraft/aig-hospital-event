@@ -18,6 +18,13 @@ import {
 
 import { sendAIGRegistrationWhatsApp } from "../utils/aisensyWhatsApp.js";
 import EventRegistration from "../models/EventRegistration.js";
+import {
+  getPagination,
+  buildPaginationMeta,
+} from "../utils/pagination.js";
+
+import buildSearch from "../utils/search.js";
+
 
 
 export const importRegistrations = async (req, res) => {
@@ -819,6 +826,99 @@ export const getAllOnsiteBadges = async (req, res) => {
     });
   }
 };
+
+
+// =============================================
+// GET ALL ONSITE BADGES WITH PAGINATION + SEARCH
+// =============================================
+export const getAllOnsiteBadgesPaginated = async (req, res) => {
+  try {
+    const { eventId } = req.params;
+
+    const {
+      sourceType,
+      badgePrinted,
+      badgeProfileName,
+    } = req.query;
+
+    // =====================================
+    // PAGINATION
+    // =====================================
+    const { page, limit, skip } = getPagination(req);
+
+    // =====================================
+    // BASE FILTER
+    // =====================================
+    const filter = {
+      eventId,
+      isDeleted: false,
+    };
+
+    // =====================================
+    // SEARCH
+    // Search: name, email, mobile, regNum
+    // =====================================
+    const searchQuery = buildSearch(req, [
+      "name",
+      "email",
+      "mobile",
+      "regNum",
+    ]);
+
+    Object.assign(filter, searchQuery);
+
+    // =====================================
+    // OTHER FILTERS
+    // =====================================
+    if (sourceType) {
+      filter.sourceType = sourceType;
+    }
+
+    if (badgePrinted !== undefined) {
+      filter.badgePrinted = badgePrinted === "true";
+    }
+
+    if (badgeProfileName) {
+      filter.badgeProfileName = badgeProfileName;
+    }
+
+    // =====================================
+    // FETCH DATA + TOTAL COUNT
+    // =====================================
+    const [badges, total] = await Promise.all([
+      OnsiteBadge.find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+
+      OnsiteBadge.countDocuments(filter),
+    ]);
+
+    // =====================================
+    // RESPONSE
+    // =====================================
+    return res.status(200).json({
+      success: true,
+      total,
+      data: badges,
+      pagination: buildPaginationMeta(total, page, limit),
+    });
+
+  } catch (error) {
+    console.error(
+      "GET PAGINATED ONSITE BADGES ERROR:",
+      error
+    );
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to fetch onsite badges",
+      error: error.message,
+    });
+  }
+};
+
 
 //====================================
 // SEND BULK BADGE EMAILS

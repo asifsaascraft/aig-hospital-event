@@ -6,6 +6,7 @@ import {
   importSponsorExcel,
   createManualBadge,
   getAllOnsiteBadges,
+  getAllOnsiteBadgesPaginated,
   updateOnsiteBadge,
   sendBulkBadgeEmails,
   sendSingleBadgeEmail,
@@ -116,6 +117,14 @@ router.put(
 // Get All  (Public))
 // =======================
 router.get("/event-admin/events/:eventId/onsite/badges", getAllOnsiteBadges);
+
+// ==========================================
+// GET ONSITE BADGES WITH PAGINATION + SEARCH
+// ==========================================
+router.get(
+  "/event-admin/events/:eventId/onsite/badges/paginated",
+  getAllOnsiteBadgesPaginated,
+);
 
 // =========================================
 // SEARCH BADGES (onsite)
