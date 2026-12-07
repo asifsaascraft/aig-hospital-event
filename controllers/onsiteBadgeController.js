@@ -17,6 +17,8 @@ import {
 } from "../utils/registrationToken.js";
 
 import { sendAIGRegistrationWhatsApp } from "../utils/aisensyWhatsApp.js";
+import EventRegistration from "../models/EventRegistration.js";
+
 
 export const importRegistrations = async (req, res) => {
   try {
@@ -1538,6 +1540,162 @@ export const getPublicOnsiteBadgeByToken = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Server Error",
+    });
+  }
+};
+
+
+
+// =============================================
+// UPDATE ONSITE BADGE PROFILES FROM REGISTRATIONS
+// Event Admin Only
+// =============================================
+export const syncOnsiteBadgeProfiles = async (req, res) => {
+  try {
+    const { eventId } = req.params;
+
+    // 1. Validate Event ID
+    if (!mongoose.Types.ObjectId.isValid(eventId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid event ID",
+      });
+    }
+
+    // 2. Check Event
+    const event = await Event.findById(eventId).select("_id");
+
+    if (!event) {
+      return res.status(404).json({
+        success: false,
+        message: "Event not found",
+      });
+    }
+
+    // 3. Fetch event registrations and their card profiles
+    const registrations = await EventRegistration.find({
+      eventId,
+      regNum: { $exists: true, $nin: ["", null] },
+    })
+      .select("regNum cardProfileId")
+      .populate({
+        path: "cardProfileId",
+        select: "_id CardProfileName",
+      })
+      .lean();
+
+    if (!registrations.length) {
+      return res.status(404).json({
+        success: false,
+        message: "No registrations with registration numbers found",
+      });
+    }
+
+    // 4. Create registration map using regNum
+    const registrationMap = new Map();
+
+    let missingCardProfileCount = 0;
+
+    for (const registration of registrations) {
+      if (
+        !registration.cardProfileId ||
+        !registration.cardProfileId._id
+      ) {
+        missingCardProfileCount++;
+        continue;
+      }
+
+      registrationMap.set(registration.regNum, {
+        badgeProfileId: registration.cardProfileId._id,
+        badgeProfileName:
+          registration.cardProfileId.CardProfileName,
+      });
+    }
+
+    const regNums = [...registrationMap.keys()];
+
+    if (!regNums.length) {
+      return res.status(400).json({
+        success: false,
+        message: "No valid card profiles found in event registrations",
+        stats: {
+          totalRegistrations: registrations.length,
+          missingCardProfile: missingCardProfileCount,
+        },
+      });
+    }
+
+    // 5. Find onsite badges using eventId + matching regNum
+    const onsiteBadges = await OnsiteBadge.find({
+      eventId,
+      regNum: { $in: regNums },
+    })
+      .select("_id regNum")
+      .lean();
+
+    // 6. Prepare bulk update operations
+    const operations = [];
+
+    for (const badge of onsiteBadges) {
+      const profileData = registrationMap.get(badge.regNum);
+
+      if (!profileData) continue;
+
+      operations.push({
+        updateOne: {
+          filter: {
+            _id: badge._id,
+            eventId,
+            regNum: badge.regNum,
+          },
+          update: {
+            $set: {
+              badgeProfileId: profileData.badgeProfileId,
+              badgeProfileName: profileData.badgeProfileName,
+            },
+          },
+        },
+      });
+    }
+
+    // 7. Execute bulk update
+    let bulkResult = {
+      matchedCount: 0,
+      modifiedCount: 0,
+    };
+
+    if (operations.length > 0) {
+      bulkResult = await OnsiteBadge.bulkWrite(operations);
+    }
+
+    // 8. Calculate unmatched registrations
+    const matchedRegNums = new Set(
+      onsiteBadges.map((badge) => badge.regNum),
+    );
+
+    const unmatchedRegistrationCount = regNums.filter(
+      (regNum) => !matchedRegNums.has(regNum),
+    ).length;
+
+    return res.status(200).json({
+      success: true,
+      message: "Onsite badge profiles synchronized successfully",
+      stats: {
+        totalRegistrations: registrations.length,
+        registrationsWithValidCardProfile: regNums.length,
+        totalMatchingBadges: onsiteBadges.length,
+        updatedBadges: bulkResult.modifiedCount,
+        unmatchedRegistrations: unmatchedRegistrationCount,
+        missingCardProfile: missingCardProfileCount,
+      },
+    });
+  } catch (error) {
+    console.error("SYNC ONSITE BADGE PROFILES ERROR:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Failed to synchronize onsite badge profiles",
+      error: error.message,
     });
   }
 };

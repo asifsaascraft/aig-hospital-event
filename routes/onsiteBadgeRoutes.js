@@ -14,6 +14,7 @@ import {
   searchOnsiteBadges,
   printBadge,
   getPublicOnsiteBadgeByToken,
+  syncOnsiteBadgeProfiles,
 } from "../controllers/onsiteBadgeController.js";
 import { protect, authorizeRoles } from "../middlewares/authMiddleware.js";
 import { protectOnsite } from "../middlewares/onsiteAuthMiddleware.js";
@@ -125,5 +126,17 @@ router.get("/onsite/badges/search", protectOnsite, searchOnsiteBadges);
 // PRINT BADGE (onsite)
 // ==========================================
 router.put("/onsite/badges/print/:id", protectOnsite, printBadge);
+
+// ==========================================
+// SYNC ONSITE BADGE PROFILES FROM REGISTRATIONS
+// Event Admin Only
+// ==========================================
+router.put(
+  "/event-admin/events/:eventId/onsite/sync-badge-profiles",
+  protect,
+  authorizeRoles("eventAdmin"),
+  syncOnsiteBadgeProfiles,
+);
+
 
 export default router;
