@@ -38,153 +38,7 @@ const executeBulkWriteInBatches = async (
   }
 };
 
-// ===========Import Registration ============
-// export const importRegistrations = async (req, res) => {
-//   try {
-//     const { eventId } = req.params;
-//     if (!mongoose.Types.ObjectId.isValid(eventId)) {
-//       return res.status(400).json({
-//         success: false,
-//         message: "Invalid event id",
-//       });
-//     }
-
-//     // FETCH REGISTRATIONS
-//     const registrationResponse = await axios.get(
-//       `${process.env.BASE_URL}/api/event-admin/events/${eventId}/registrations`,
-//       {
-//         headers: {
-//           Authorization: req.headers.authorization,
-//         },
-//       },
-//     );
-
-//     const registrations = registrationResponse?.data?.data || [];
-
-//     if (!registrations.length) {
-//       return res.status(404).json({
-//         success: false,
-//         message: "No registrations found",
-//       });
-//     }
-
-//     const operations = [];
-
-//     let importedCount = 0;
-//     let updatedCount = 0;
-
-//     for (const registration of registrations) {
-//       let badgeProfileId = null;
-//       let badgeProfileName = "Delegate";
-
-//       // POPULATED OBJECT
-//       if (
-//         registration?.cardProfileId &&
-//         typeof registration.cardProfileId === "object" &&
-//         registration.cardProfileId?.CardProfileName
-//       ) {
-//         badgeProfileId = registration.cardProfileId._id || null;
-//         badgeProfileName =
-//           registration.cardProfileId.CardProfileName || "Delegate";
-//       } else if (registration?.cardProfileId) {
-//         // RAW OBJECT ID
-//         const badgeProfile = await CardProfile.findById(
-//           registration.cardProfileId,
-//         ).select("_id CardProfileName");
-
-//         if (badgeProfile) {
-//           badgeProfileId = badgeProfile._id;
-//           badgeProfileName = badgeProfile.CardProfileName || "Delegate";
-//         }
-//       }
-
-//       // UNIQUE KEY
-//       const uniqueCompositeKey = `${eventId}-registration-${registration._id}`;
-
-//       // TRANSFORM DATA
-//       const transformedData = {
-//         eventId,
-//         sourceType: "registration",
-//         sourceId: registration._id,
-//         prefix: registration.prefix || "",
-//         name: registration.name || "",
-//         gender: registration.gender || "",
-//         email: registration.email || "",
-//         mobile: registration.mobile || "",
-//         designation: registration.designation || "",
-//         affiliation: registration.affiliation || "",
-//         department: registration.department || "",
-//         city: registration.city || "",
-//         state: registration.state || "",
-//         country: registration.country || "",
-//         address: registration.address || "",
-//         pincode: registration.pincode || "",
-//         mciNumber: registration.mciNumber || "",
-//         mciState: registration.mciState || "",
-//         regNum: registration.regNum || "",
-//         publicToken: registration.publicToken || "",
-//         registrationType: registration.registrationType || "",
-
-//         badgeProfileId,
-//         badgeProfileName,
-//         sponsorId: registration?.sponsorId?._id || null,
-//         sponsorName: registration?.sponsorId?.sponsorName || "",
-//         parentRegistrationId: registration._id,
-//         isPaid: registration.isPaid || false,
-//         isSuspended: registration.isSuspended || false,
-//         uniqueCompositeKey,
-//       };
-
-//       // CHECK EXISTING
-//       const alreadyExists = await OnsiteBadge.findOne({
-//         uniqueCompositeKey,
-//       }).select("_id");
-
-//       if (alreadyExists) {
-//         updatedCount++;
-//       } else {
-//         importedCount++;
-//       }
-
-//       // UPSERT
-//       operations.push({
-//         updateOne: {
-//           filter: {
-//             uniqueCompositeKey,
-//           },
-//           update: {
-//             $set: transformedData,
-//           },
-//           upsert: true,
-//         },
-//       });
-//     }
-
-//     // BULK WRITE
-//     if (operations.length > 0) {
-//       await OnsiteBadge.bulkWrite(operations);
-//     }
-
-//     return res.status(200).json({
-//       success: true,
-//       message: "Registrations imported successfully",
-//       stats: {
-//         totalFetched: registrations.length,
-//         imported: importedCount,
-//         updated: updatedCount,
-//       },
-//     });
-//   } catch (error) {
-//     console.error("IMPORT REGISTRATIONS ERROR:", error);
-//     return res.status(500).json({
-//       success: false,
-//       message: "Failed to import registrations",
-//       error: error.message,
-//     });
-//   }
-// };
-
-
+// ===========Import registration ============
 export const importRegistrations = async (req, res) => {
   try {
     const { eventId } = req.params;
@@ -375,149 +229,6 @@ export const importRegistrations = async (req, res) => {
 
 
 // ===========fetch Accompany ============
-// export const importAccompanies = async (req, res) => {
-//   try {
-//     const { eventId } = req.params;
-//     if (!mongoose.Types.ObjectId.isValid(eventId)) {
-//       return res.status(400).json({
-//         success: false,
-//         message: "Invalid event id",
-//       });
-//     }
-
-//     // FETCH ACCOMPANIES API
-//     const accompanyResponse = await axios.get(
-//       `${process.env.BASE_URL}/api/accompanies/event-admin/events/${eventId}/paid`,
-//       {
-//         headers: {
-//           Authorization: req.headers.authorization,
-//         },
-//       },
-//     );
-
-//     const accompanyData = accompanyResponse?.data?.data || [];
-//     if (!accompanyData.length) {
-//       return res.status(404).json({
-//         success: false,
-//         message: "No accompanies found",
-//       });
-//     }
-//     const operations = [];
-
-//     let importedCount = 0;
-//     let updatedCount = 0;
-//     let totalAccompanies = 0;
-
-//     for (const item of accompanyData) {
-//       const registration = item?.registration || {};
-//       const paidAccompanies = item?.paidAccompanies || [];
-
-//       for (const accompany of paidAccompanies) {
-//         let badgeProfileId = null;
-//         let badgeProfileName = "Accompany";
-
-//         if (accompany.cardProfileId) {
-//           const badgeProfile = await CardProfile.findById(
-//             accompany.cardProfileId,
-//           ).select("_id CardProfileName");
-
-//           if (badgeProfile) {
-//             badgeProfileId = badgeProfile._id;
-//             badgeProfileName = badgeProfile.CardProfileName || "Accompany";
-//           }
-//         }
-
-//         totalAccompanies++;
-//         const uniqueCompositeKey = `${eventId}-accompany-${accompany._id}`;
-
-//         // CHECK EXISTING
-//         const alreadyExists = await OnsiteBadge.findOne({
-//           uniqueCompositeKey,
-//         }).select("_id publicToken");
-
-//         // REUSE EXISTING TOKEN OR GENERATE NEW TOKEN
-//         const publicToken =
-//           alreadyExists?.publicToken || generateRegistrationPublicToken();
-
-//         const transformedData = {
-//           eventId,
-//           sourceType: "accompany",
-//           sourceId: accompany._id,
-//           prefix: accompany.prefix || "",
-//           name: accompany.fullName || accompany.name || "",
-//           gender: accompany.gender || "",
-//           email: accompany.email || "",
-//           mobile: accompany.mobile || "",
-//           designation: accompany.designation || "",
-//           affiliation: registration.affiliation || "",
-//           department: registration.department || "",
-//           city: registration.city || "",
-//           state: registration.state || "",
-//           country: registration.country || "",
-//           address: registration.address || "",
-//           pincode: registration.pincode || "",
-//           regNum: accompany.regNum || "",
-//           publicToken,
-//           registrationType: "Accompany",
-//           badgeProfileId,
-//           badgeProfileName,
-//           sponsorId: registration?.sponsorId?._id || null,
-//           sponsorName: registration?.sponsorId?.sponsorName || "",
-//           parentRegistrationId: registration._id,
-//           isPaid: true,
-//           isSuspended: false,
-//           uniqueCompositeKey,
-//         };
-
-//         // CHECK EXISTING
-//         if (alreadyExists) {
-//           updatedCount++;
-//         } else {
-//           importedCount++;
-//         }
-
-//         // UPSERT
-//         operations.push({
-//           updateOne: {
-//             filter: {
-//               uniqueCompositeKey,
-//             },
-//             update: {
-//               $set: transformedData,
-//             },
-//             upsert: true,
-//           },
-//         });
-//       }
-//     }
-
-//     if (operations.length > 0) {
-//       await OnsiteBadge.bulkWrite(operations);
-//     }
-
-//     return res.status(200).json({
-//       success: true,
-//       message: "Accompanies imported successfully",
-//       stats: {
-//         totalFetched: totalAccompanies,
-//         imported: importedCount,
-//         updated: updatedCount,
-//       },
-//     });
-//   } catch (error) {
-//     console.error(
-//       "IMPORT ACCOMPANIES ERROR:",
-//       error?.response?.data || error.message,
-//     );
-
-//     return res.status(500).json({
-//       success: false,
-//       message: "Failed to import accompanies",
-//       error: error?.response?.data || error.message,
-//     });
-//   }
-// };
-
 export const importAccompanies = async (req, res) => {
   try {
     const { eventId } = req.params;
@@ -952,10 +663,10 @@ export const createManualBadge = async (req, res) => {
       });
     }
 
-    if (!email && !mobile) {
+    if (!email) {
       return res.status(400).json({
         success: false,
-        message: "Email or mobile is required",
+        message: "Email is required",
       });
     }
 
@@ -1145,7 +856,7 @@ export const updateOnsiteBadge = async (req, res) => {
     existingBadge.name = name;
     existingBadge.gender = gender;
     existingBadge.email = email || "";
-    existingBadge.mobile = mobile || "";
+    existingBadge.mobile = mobile?.trim() || undefined;
     existingBadge.badgeProfileId = badgeProfile?._id || null;
     existingBadge.badgeProfileName =
       badgeProfile?.CardProfileName || "Delegate";

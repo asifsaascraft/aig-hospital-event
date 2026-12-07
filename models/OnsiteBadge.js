@@ -51,7 +51,6 @@ const OnsiteBadgeSchema = new Schema(
 
     mobile: {
       type: String,
-      required: true,
       trim: true,
       index: true,
     },
