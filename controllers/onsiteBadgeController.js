@@ -18,6 +18,7 @@ import {
 
 import { sendAIGRegistrationWhatsApp } from "../utils/aisensyWhatsApp.js";
 import EventRegistration from "../models/EventRegistration.js";
+import Accompany from "../models/Accompany.js";
 import {
   getPagination,
   buildPaginationMeta,
@@ -194,17 +195,49 @@ export const importRegistrations = async (req, res) => {
       });
     }
 
-    // FETCH REGISTRATIONS
-    const registrationResponse = await axios.get(
-      `${process.env.BASE_URL}/api/event-admin/events/${eventId}/registrations`,
-      {
-        headers: {
-          Authorization: req.headers.authorization,
-        },
-      },
-    );
+    // =====================================
+    // FETCH PAID REGISTRATIONS DIRECTLY
+    // =====================================
 
-    const registrations = registrationResponse?.data?.data || [];
+    const registrations = await EventRegistration.find({
+      eventId,
+      isPaid: true,
+    })
+      .select(
+        [
+          "prefix",
+          "name",
+          "gender",
+          "email",
+          "mobile",
+          "designation",
+          "affiliation",
+          "department",
+          "city",
+          "state",
+          "country",
+          "address",
+          "pincode",
+          "mciNumber",
+          "mciState",
+          "regNum",
+          "publicToken",
+          "registrationType",
+          "cardProfileId",
+          "sponsorId",
+          "isPaid",
+          "isSuspended",
+        ].join(" "),
+      )
+      .populate({
+        path: "cardProfileId",
+        select: "CardProfileName",
+      })
+      .populate({
+        path: "sponsorId",
+        select: "sponsorName",
+      })
+      .lean();
 
     if (!registrations.length) {
       return res.status(404).json({
@@ -214,63 +247,24 @@ export const importRegistrations = async (req, res) => {
     }
 
     // =====================================
-    // COLLECT REQUIRED IDS AND UNIQUE KEYS
+    // FETCH EXISTING ONSITE BADGES
     // =====================================
-
-    const profileIds = new Set();
 
     const uniqueCompositeKeys = registrations.map(
       (registration) =>
         `${eventId}-registration-${registration._id}`,
     );
 
-    for (const registration of registrations) {
-      const profile = registration?.cardProfileId;
-
-      if (profile && typeof profile === "object") {
-        // Already populated; no additional lookup needed.
-        continue;
-      }
-
-      if (profile) {
-        profileIds.add(String(profile));
-      }
-    }
-
-    // =====================================
-    // FETCH PROFILES + EXISTING BADGES
-    // IN TWO QUERIES
-    // =====================================
-
-    const [profiles, existingBadges] = await Promise.all([
-      profileIds.size
-        ? CardProfile.find({
-            _id: { $in: [...profileIds] },
-          })
-            .select("_id CardProfileName")
-            .lean()
-        : [],
-
-      OnsiteBadge.find({
-        uniqueCompositeKey: { $in: uniqueCompositeKeys },
-      })
-        .select("uniqueCompositeKey")
-        .lean(),
-    ]);
-
-    // =====================================
-    // CREATE LOOKUP MAPS
-    // =====================================
-
-    const profileMap = new Map(
-      profiles.map((profile) => [
-        String(profile._id),
-        profile,
-      ]),
-    );
+    const existingBadges = await OnsiteBadge.find({
+      uniqueCompositeKey: { $in: uniqueCompositeKeys },
+    })
+      .select("uniqueCompositeKey")
+      .lean();
 
     const existingBadgeKeys = new Set(
-      existingBadges.map((badge) => badge.uniqueCompositeKey),
+      existingBadges.map(
+        (badge) => badge.uniqueCompositeKey,
+      ),
     );
 
     // =====================================
@@ -283,45 +277,27 @@ export const importRegistrations = async (req, res) => {
     let updatedCount = 0;
 
     for (const registration of registrations) {
-      let badgeProfileId = null;
-      let badgeProfileName = "Delegate";
-
-      const registrationProfile = registration?.cardProfileId;
-
-      if (
-        registrationProfile &&
-        typeof registrationProfile === "object" &&
-        registrationProfile?.CardProfileName
-      ) {
-        // Already populated profile
-        badgeProfileId = registrationProfile._id || null;
-        badgeProfileName =
-          registrationProfile.CardProfileName || "Delegate";
-      } else if (registrationProfile) {
-        // Get profile from the previously fetched map
-        const badgeProfile = profileMap.get(
-          String(registrationProfile),
-        );
-
-        if (badgeProfile) {
-          badgeProfileId = badgeProfile._id;
-          badgeProfileName =
-            badgeProfile.CardProfileName || "Delegate";
-        }
-      }
-
       const uniqueCompositeKey =
         `${eventId}-registration-${registration._id}`;
+
+      const badgeProfileId =
+        registration.cardProfileId?._id || null;
+
+      const badgeProfileName =
+        registration.cardProfileId?.CardProfileName ||
+        "Delegate";
 
       const transformedData = {
         eventId,
         sourceType: "registration",
         sourceId: registration._id,
+
         prefix: registration.prefix || "",
         name: registration.name || "",
         gender: registration.gender || "",
         email: registration.email || "",
         mobile: registration.mobile || "",
+
         designation: registration.designation || "",
         affiliation: registration.affiliation || "",
         department: registration.department || "",
@@ -330,8 +306,10 @@ export const importRegistrations = async (req, res) => {
         country: registration.country || "",
         address: registration.address || "",
         pincode: registration.pincode || "",
+
         mciNumber: registration.mciNumber || "",
         mciState: registration.mciState || "",
+
         regNum: registration.regNum || "",
         publicToken: registration.publicToken || "",
         registrationType: registration.registrationType || "",
@@ -339,16 +317,18 @@ export const importRegistrations = async (req, res) => {
         badgeProfileId,
         badgeProfileName,
 
-        sponsorId: registration?.sponsorId?._id || null,
-        sponsorName: registration?.sponsorId?.sponsorName || "",
+        sponsorId: registration.sponsorId?._id || null,
+        sponsorName:
+          registration.sponsorId?.sponsorName || "",
 
         parentRegistrationId: registration._id,
+
         isPaid: registration.isPaid || false,
         isSuspended: registration.isSuspended || false,
+
         uniqueCompositeKey,
       };
 
-      // Count using the preloaded existing badge map
       if (existingBadgeKeys.has(uniqueCompositeKey)) {
         updatedCount++;
       } else {
@@ -549,19 +529,51 @@ export const importAccompanies = async (req, res) => {
       });
     }
 
-    // FETCH ACCOMPANIES API
-    const accompanyResponse = await axios.get(
-      `${process.env.BASE_URL}/api/accompanies/event-admin/events/${eventId}/paid`,
-      {
-        headers: {
-          Authorization: req.headers.authorization,
+    // =====================================
+    // FETCH ACCOMPANIES DIRECTLY
+    // =====================================
+
+    const accompanyDocs = await Accompany.find({
+      eventId,
+    })
+      .select("eventRegistrationId accompanies")
+      .populate({
+        path: "eventRegistrationId",
+        select:
+          "affiliation department city state country address pincode sponsorId",
+        populate: {
+          path: "sponsorId",
+          select: "sponsorName",
         },
-      },
-    );
+      })
+      .populate({
+        path: "accompanies.cardProfileId",
+        select: "CardProfileName",
+      })
+      .lean();
 
-    const accompanyData = accompanyResponse?.data?.data || [];
+    // =====================================
+    // PREPARE PAID ACCOMPANIES
+    // =====================================
 
-    if (!accompanyData.length) {
+    const paidAccompanies = [];
+
+    for (const doc of accompanyDocs) {
+      const registration = doc.eventRegistrationId || {};
+
+      const paidList = (doc.accompanies || []).filter(
+        (accompany) => accompany.isPaid === true,
+      );
+
+      for (const accompany of paidList) {
+        paidAccompanies.push({
+          accompany,
+          registration,
+        });
+      }
+    }
+
+    if (!paidAccompanies.length) {
       return res.status(404).json({
         success: false,
         message: "No accompanies found",
@@ -569,62 +581,19 @@ export const importAccompanies = async (req, res) => {
     }
 
     // =====================================
-    // COLLECT ACCOMPANY IDS AND PROFILE IDS
+    // FETCH EXISTING ONSITE BADGES
     // =====================================
 
-    const profileIds = new Set();
-    const uniqueCompositeKeys = [];
-
-    let totalAccompanies = 0;
-
-    for (const item of accompanyData) {
-      const paidAccompanies = item?.paidAccompanies || [];
-
-      for (const accompany of paidAccompanies) {
-        totalAccompanies++;
-
-        const uniqueCompositeKey =
-          `${eventId}-accompany-${accompany._id}`;
-
-        uniqueCompositeKeys.push(uniqueCompositeKey);
-
-        if (accompany.cardProfileId) {
-          profileIds.add(String(accompany.cardProfileId._id ||
-            accompany.cardProfileId));
-        }
-      }
-    }
-
-    // =====================================
-    // FETCH PROFILES + EXISTING BADGES
-    // =====================================
-
-    const [profiles, existingBadges] = await Promise.all([
-      profileIds.size
-        ? CardProfile.find({
-            _id: { $in: [...profileIds] },
-          })
-            .select("_id CardProfileName")
-            .lean()
-        : [],
-
-      OnsiteBadge.find({
-        uniqueCompositeKey: { $in: uniqueCompositeKeys },
-      })
-        .select("uniqueCompositeKey publicToken")
-        .lean(),
-    ]);
-
-    // =====================================
-    // CREATE LOOKUP MAPS
-    // =====================================
-
-    const profileMap = new Map(
-      profiles.map((profile) => [
-        String(profile._id),
-        profile,
-      ]),
+    const uniqueCompositeKeys = paidAccompanies.map(
+      ({ accompany }) =>
+        `${eventId}-accompany-${accompany._id}`,
     );
+
+    const existingBadges = await OnsiteBadge.find({
+      uniqueCompositeKey: { $in: uniqueCompositeKeys },
+    })
+      .select("uniqueCompositeKey publicToken")
+      .lean();
 
     const existingBadgeMap = new Map(
       existingBadges.map((badge) => [
@@ -642,87 +611,89 @@ export const importAccompanies = async (req, res) => {
     let importedCount = 0;
     let updatedCount = 0;
 
-    for (const item of accompanyData) {
-      const registration = item?.registration || {};
-      const paidAccompanies = item?.paidAccompanies || [];
+    for (const item of paidAccompanies) {
+      const { accompany, registration } = item;
 
-      for (const accompany of paidAccompanies) {
-        let badgeProfileId = null;
-        let badgeProfileName = "Accompany";
+      let badgeProfileId = null;
+      let badgeProfileName = "Accompany";
 
-        if (accompany.cardProfileId) {
-          const profileId =
-            accompany.cardProfileId._id ||
-            accompany.cardProfileId;
+      if (accompany.cardProfileId) {
+        badgeProfileId =
+          accompany.cardProfileId._id ||
+          accompany.cardProfileId;
 
-          const badgeProfile = profileMap.get(
-            String(profileId),
-          );
-
-          if (badgeProfile) {
-            badgeProfileId = badgeProfile._id;
-            badgeProfileName =
-              badgeProfile.CardProfileName || "Accompany";
-          }
-        }
-
-        const uniqueCompositeKey =
-          `${eventId}-accompany-${accompany._id}`;
-
-        const alreadyExists =
-          existingBadgeMap.get(uniqueCompositeKey);
-
-        // REUSE EXISTING TOKEN OR GENERATE NEW TOKEN
-        const publicToken =
-          alreadyExists?.publicToken ||
-          generateRegistrationPublicToken();
-
-        const transformedData = {
-          eventId,
-          sourceType: "accompany",
-          sourceId: accompany._id,
-          prefix: accompany.prefix || "",
-          name: accompany.fullName || accompany.name || "",
-          gender: accompany.gender || "",
-          email: accompany.email || "",
-          mobile: accompany.mobile || "",
-          designation: accompany.designation || "",
-          affiliation: registration.affiliation || "",
-          department: registration.department || "",
-          city: registration.city || "",
-          state: registration.state || "",
-          country: registration.country || "",
-          address: registration.address || "",
-          pincode: registration.pincode || "",
-          regNum: accompany.regNum || "",
-          publicToken,
-          registrationType: "Accompany",
-          badgeProfileId,
-          badgeProfileName,
-          sponsorId: registration?.sponsorId?._id || null,
-          sponsorName: registration?.sponsorId?.sponsorName || "",
-          parentRegistrationId: registration._id,
-          isPaid: true,
-          isSuspended: false,
-          uniqueCompositeKey,
-        };
-
-        if (alreadyExists) {
-          updatedCount++;
-        } else {
-          importedCount++;
-        }
-
-        operations.push({
-          updateOne: {
-            filter: { uniqueCompositeKey },
-            update: {
-              $set: transformedData,
-            },
-            upsert: true,
-          },
-        });
+        badgeProfileName =
+          accompany.cardProfileId.CardProfileName ||
+          "Accompany";
       }
+
+      const uniqueCompositeKey =
+        `${eventId}-accompany-${accompany._id}`;
+
+      const alreadyExists =
+        existingBadgeMap.get(uniqueCompositeKey);
+
+      // REUSE EXISTING TOKEN OR GENERATE NEW TOKEN
+      const publicToken =
+        alreadyExists?.publicToken ||
+        generateRegistrationPublicToken();
+
+      const transformedData = {
+        eventId,
+        sourceType: "accompany",
+        sourceId: accompany._id,
+
+        prefix: accompany.prefix || "",
+        name: accompany.fullName || accompany.name || "",
+        gender: accompany.gender || "",
+        email: accompany.email || "",
+        mobile: accompany.mobile || "",
+
+        designation: accompany.designation || "",
+
+        affiliation: registration.affiliation || "",
+        department: registration.department || "",
+        city: registration.city || "",
+        state: registration.state || "",
+        country: registration.country || "",
+        address: registration.address || "",
+        pincode: registration.pincode || "",
+
+        regNum: accompany.regNum || "",
+        publicToken,
+
+        registrationType: "Accompany",
+
+        badgeProfileId,
+        badgeProfileName,
+
+        sponsorId: registration.sponsorId?._id || null,
+        sponsorName:
+          registration.sponsorId?.sponsorName || "",
+
+        parentRegistrationId: registration._id || null,
+
+        isPaid: true,
+        isSuspended: false,
+
+        uniqueCompositeKey,
+      };
+
+      if (alreadyExists) {
+        updatedCount++;
+      } else {
+        importedCount++;
+      }
+
+      operations.push({
+        updateOne: {
+          filter: { uniqueCompositeKey },
+          update: {
+            $set: transformedData,
+          },
+          upsert: true,
+        },
+      });
     }
 
     // =====================================
@@ -737,7 +708,7 @@ export const importAccompanies = async (req, res) => {
       success: true,
       message: "Accompanies imported successfully",
       stats: {
-        totalFetched: totalAccompanies,
+        totalFetched: paidAccompanies.length,
         imported: importedCount,
         updated: updatedCount,
       },
